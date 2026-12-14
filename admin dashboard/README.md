@@ -42,7 +42,7 @@ Infrastructure is TypeScript AWS CDK. No cloud resources are created by `dev`, `
 
 **Live monitoring setup:** [MONITORING.md](MONITORING.md) gives exact Supabase fine-grained token and AWS Secrets Manager steps, optional provider credentials, caching, scope and billing limitations.
 
-**Dependency review:** [SECURITY.md](SECURITY.md) records a known moderate advisory bundled inside the current AWS CDK development tooling. `npm run audit:security` reports that exception and blocks additional moderate/high/critical findings; it does not claim a clean full audit.
+**Dependency review** — Run `npm run audit:security` to check runtime and deployment dependencies. See [SECURITY.md](SECURITY.md).
 
 ## Repository structure
 

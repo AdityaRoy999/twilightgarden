@@ -3,6 +3,7 @@ import { resolveVaultChatIdentity } from '../lib/vaultChatIdentity';
 import { mergeChatNotes, cursorFilter } from '../lib/chat';
 import { readOutbox, writeOutbox, type QueuedChat } from '../lib/chatOutbox';
 import { localDateKey } from '../lib/dates';
+import { invalidatePrivateRecords } from '../lib/privateData';
 import { loadHealthHistory, canReadSharedHealth } from '../lib/healthHistory';
 import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
 import { supabase } from '../lib/supabase';
@@ -54,6 +55,7 @@ interface CouplesContextType {
   isSupporter: boolean;
   partnerProfile: any | null; // Using any for simplicity for now, should be Profile
   partnerSettings: any | null; // Should be UserSettings
+  sharedStatus: 'loading' | 'ready' | 'error';
   partnerLogs: any[]; // Should be DailyLog[]
   partnerData: {
     profile: any | null;
@@ -106,6 +108,7 @@ export const CouplesProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Partner State
   const [partnerProfile, setPartnerProfile] = useState<any | null>(null);
   const [partnerSettings, setPartnerSettings] = useState<any | null>(null);
+  const [sharedStatus, setSharedStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [partnerLogs, setPartnerLogs] = useState<any[]>([]);
   const [partnerPubKey, setPartnerPubKey] = useState<string | null>(null);
   const [deviceId, setDeviceId] = useState<string | null>(null);
@@ -184,6 +187,7 @@ export const CouplesProvider: React.FC<{ children: React.ReactNode }> = ({ child
     decryptedNotesCacheRef.current.clear();deviceKeysRef.current.clear();clearSharedKeyCache();
     partnerPublicKeyRef.current=null;cachedPartnerIdRef.current=null;relationshipRef.current=null;
     setCachedCouple(null);setCachedNotes([]);setCouple(null);setNotes([]);
+    setSharedStatus('loading');
     setPartnerProfile(null);setPartnerSettings(null);setPartnerLogs([]);setPartnerPubKey(null);
     setHasMoreNotes(false);setLoadingOlder(false);setChatConnected(false);setIsLoading(false);
   };
@@ -253,9 +257,17 @@ export const CouplesProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }},[user?.id,authLoading]);
   useEffect(()=>{
     if(!user||authLoading)return;
-    const check=()=>{if(document.visibilityState==='visible')void refreshE2EE();};
+    // Restoring a window can emit focus, online and visibilitychange together.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = () => {
+      if (document.visibilityState !== 'visible' || timer !== undefined) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (!refreshE2EEPendingRef.current && document.visibilityState === 'visible') void refreshE2EE();
+      }, 80);
+    };
     window.addEventListener('focus',check);window.addEventListener('online',check);document.addEventListener('visibilitychange',check);
-    return()=>{window.removeEventListener('focus',check);window.removeEventListener('online',check);document.removeEventListener('visibilitychange',check);};
+    return()=>{clearTimeout(timer);window.removeEventListener('focus',check);window.removeEventListener('online',check);document.removeEventListener('visibilitychange',check);};
   },[user?.id,authLoading]);
 
 
@@ -264,16 +276,21 @@ export const CouplesProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const revision=++fetchRevisionRef.current;
     const current=()=>aliveRef.current&&revision===fetchRevisionRef.current;
     try{
-      const {data:rows,error}=await supabase.from('couples').select('*').or('partner_1_id.eq.'+user.id+',partner_2_id.eq.'+user.id).order('created_at',{ascending:false}).abortSignal(AbortSignal.timeout(10000));
+      const {data:rows,error}=await supabase.from('couples').select('*').in('status',['active','pending']).or('partner_1_id.eq.'+user.id+',partner_2_id.eq.'+user.id).order('created_at',{ascending:false}).abortSignal(AbortSignal.timeout(10000));
       if(error)throw error;if(!current())return;
       const relationship=(rows?.find(c=>c.status==='active')||rows?.find(c=>c.status==='pending')||null) as Couple|null;
       if(!relationship){clearRelationship();return;}
+      if (relationshipRef.current?.id !== relationship.id) {
+        setSharedStatus('loading');setPartnerProfile(null);setPartnerSettings(null);setPartnerLogs([]);
+      }
       relationshipRef.current=relationship;setCouple(relationship);setCachedCouple(relationship);setIsLoading(false);
       const other=relationship.partner_1_id===user.id?relationship.partner_2_id:relationship.partner_1_id;
+      const keyRequest = other ? fetchPartnerPublicKey(other) : Promise.resolve(null);
+      // Chat history is independent of the partner's full health history.
+      if (relationship.status === 'active') void fetchPartnerDataInternal(relationship, user.id, keyRequest);
       const [result,key]=await Promise.all([
         supabase.from('shared_notes').select('*').eq('couple_id',relationship.id).order('created_at',{ascending:false}).order('id',{ascending:false}).limit(NOTES_PAGE_SIZE+1),
-        other?fetchPartnerPublicKey(other):Promise.resolve(null),
-        relationship.status==='active'?fetchPartnerDataInternal(relationship,user.id):Promise.resolve()
+        keyRequest,
       ]);
       if(result.error)throw result.error;if(!current())return;
       const rowsNotes=(result.data||[]) as unknown as SharedNote[];
@@ -421,11 +438,13 @@ export const CouplesProvider: React.FC<{ children: React.ReactNode }> = ({ child
             if (payload.eventType === 'UPDATE') {
                 const oldStatus = couple?.status;
                 const newCouple = payload.new as Couple;
+                const sharingChanged = newCouple.share_enabled !== relationshipRef.current?.share_enabled;
                 relationshipRef.current=newCouple;
-                partnerFetchRevisionRef.current++;
+                if (sharingChanged || newCouple.status !== oldStatus)
+                  partnerFetchRevisionRef.current++;
                 setCouple(newCouple);setCachedCouple(newCouple);
-                if(!newCouple.share_enabled){setPartnerLogs([]);setPartnerSettings(null);}
-                else if(newCouple.share_enabled!==couple.share_enabled)void fetchPartnerDataInternal(newCouple,user.id);
+                if(!newCouple.share_enabled){setSharedStatus('loading');setPartnerLogs([]);setPartnerSettings(null);}
+                else if(sharingChanged)void fetchPartnerDataInternal(newCouple,user.id);
 
                 // If couple just became active, clear partner key cache to get fresh keys
                 if (newCouple.status === 'active' && oldStatus !== 'active') {
@@ -460,19 +479,29 @@ export const CouplesProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     let partnerRefreshTimer:ReturnType<typeof setTimeout>|undefined;
     const refreshPartner=()=>{clearTimeout(partnerRefreshTimer);partnerRefreshTimer=setTimeout(()=>{const latest=relationshipRef.current;if(latest)void fetchPartnerDataInternal(latest,user.id);},60);};
-    const partnerChannel=partnerId?supabase.channel('shared_health_'+couple.id)
-      .on('postgres_changes',{event:'*',schema:'public',table:'daily_logs',filter:'user_id=eq.'+partnerId},refreshPartner)
-      .on('postgres_changes',{event:'*',schema:'public',table:'user_settings',filter:'user_id=eq.'+partnerId},refreshPartner)
-      .on('postgres_changes',{event:'UPDATE',schema:'public',table:'profiles',filter:'id=eq.'+partnerId},refreshPartner).subscribe():null;
-    const catchUp=()=>{if(document.visibilityState==='visible')void fetchCoupleData();};
-    const retryOutbox=()=>{for(const entry of outboxRef.current)void persistChat(entry).catch(()=>{});catchUp();};
-    window.addEventListener('focus',catchUp);window.addEventListener('online',retryOutbox);document.addEventListener('visibilitychange',catchUp);
+    // One invalidation subscription. The private query facade otherwise subscribes
+    // to the same encrypted table three times and decrypts each hint before reloading.
+    const partnerChannel = partnerId ? supabase.channel('shared_health_' + couple.id)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'private_records', filter: 'owner_id=eq.' + partnerId },
+        payload => {
+          if (!active) return;
+          const kind = (payload.new as {kind?: string})?.kind;
+          if (payload.eventType === 'DELETE') {
+            for (const key of ['profile','daily_logs','health_settings'] as const) invalidatePrivateRecords(partnerId, key);
+          } else if (kind === 'profile' || kind === 'daily_logs' || kind === 'health_settings') {
+            invalidatePrivateRecords(partnerId, kind);
+          } else return;
+          refreshPartner();
+        }).subscribe() : null;
+    // Identity refresh already reloads the relationship and history on resume.
+    const retryOutbox=()=>{for(const entry of outboxRef.current)void persistChat(entry).catch(()=>{});};
+    window.addEventListener('online',retryOutbox);
     // A joined chat socket does not prove that the separate health subscription
     // delivered every update (sleep, reconnects, bulk imports, network changes).
-    const statusPollInterval=setInterval(()=>{if(mainChannel.state!=='joined')catchUp();else if(document.visibilityState==='visible')refreshPartner();},20000);
+    const statusPollInterval=setInterval(()=>{if(document.visibilityState!=='visible')return;if(mainChannel.state!=='joined')void fetchCoupleData();else refreshPartner();},20000);
     return () => {
       active=false;clearTimeout(partnerRefreshTimer);mainChannelRef.current=null;setChatConnected(false);
-      window.removeEventListener('focus',catchUp);window.removeEventListener('online',retryOutbox);document.removeEventListener('visibilitychange',catchUp);
+      window.removeEventListener('online',retryOutbox);
       supabase.removeChannel(mainChannel);
       if (partnerChannel) supabase.removeChannel(partnerChannel);
       if (statusPollInterval) clearInterval(statusPollInterval);
@@ -857,22 +886,27 @@ export const CouplesProvider: React.FC<{ children: React.ReactNode }> = ({ child
     ));
   };
 
-  const fetchPartnerDataInternal=async(c:Couple,ownId:string)=>{
+  const fetchPartnerDataInternal=async(c:Couple,ownId:string,keyRequest?:Promise<string|null>)=>{
     const revision=++partnerFetchRevisionRef.current;
     const other=c.partner_1_id===ownId?c.partner_2_id:c.partner_1_id;
     if(!other||c.status!=='active')return;
     const current=()=>aliveRef.current&&revision===partnerFetchRevisionRef.current&&relationshipRef.current?.id===c.id;
-    const mayShare=canReadSharedHealth(c,ownId,[c.partner_1_id,c.partner_2_id]);
+    const supporter = c.partner_1_id === ownId ? c.partner_1_role === 'supporter' : c.partner_1_role === 'menstruator';
+    const mayShare=supporter && canReadSharedHealth(c,ownId,[c.partner_1_id,c.partner_2_id]);
     try{
       const [profile,settings,logs,key]=await Promise.all([
         supabase.from('profiles').select('*').eq('id',other).maybeSingle(),
         mayShare?supabase.from('user_settings').select('*').eq('user_id',other).maybeSingle():Promise.resolve({data:null,error:null}),
         mayShare?loadHealthHistory(supabase,other,AbortSignal.timeout(15000)).then(data=>({data,error:null})):Promise.resolve({data:[],error:null}),
-        mayShare?fetchPartnerPublicKey(other):Promise.resolve(null)
+        mayShare ? (keyRequest ?? fetchPartnerPublicKey(other)).catch(() => null) : Promise.resolve(null)
       ]);
       if(profile.error)throw profile.error;if(settings.error)throw settings.error;if(logs.error)throw logs.error;
       if(!current())return;setPartnerProfile(profile.data);
-      if(!mayShare||!relationshipRef.current?.share_enabled){setPartnerSettings(null);setPartnerLogs([]);return;}
+      if(!mayShare||!relationshipRef.current?.share_enabled){
+        setPartnerSettings(null);setPartnerLogs([]);
+        setSharedStatus(relationshipRef.current?.share_enabled ? 'error' : 'loading');
+        return;
+      }
       let row=settings.data as any;
       if(row?.encrypted_payload&&key&&identityUsableRef.current){const decoded=await decryptData<any>(row.encrypted_payload,key,ownId);if(decoded)row={...row,...decoded};}
       const mapped=await Promise.all((logs.data||[]).map(async record=>{
@@ -881,8 +915,14 @@ export const CouplesProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return {...data,periodStarted:data.is_period_start??data.periodStarted??false,energyLevel:data.energy_level??data.energyLevel,sleepQuality:data.sleep_quality??data.sleepQuality,sleepHours:data.sleep_hours??data.sleepHours};
       }));
       if(!current()||!relationshipRef.current?.share_enabled)return;
-      setPartnerSettings(row?mapSettings(row):null);setPartnerLogs(mapped);
-    }catch(error){if(current())console.error('Shared data refresh failed',error);}
+      setPartnerSettings(row?mapSettings(row):null);setPartnerLogs(mapped);setSharedStatus('ready');
+    } catch (error) {
+      if (!current()) return;
+      setPartnerSettings(null);
+      setPartnerLogs([]);
+      setSharedStatus('error');
+      console.error('Shared data refresh failed', error);
+    }
   };
 
   // Memoized partner data for components to consume
@@ -1012,6 +1052,7 @@ export const CouplesProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setIsChatOpen,
     uploadMedia,
     isSupporter,
+    sharedStatus,
     partnerProfile,
     partnerSettings,
     partnerLogs,
@@ -1039,7 +1080,7 @@ export const CouplesProvider: React.FC<{ children: React.ReactNode }> = ({ child
     restorationState,
   }), [
     couple, notes, chatConnected, isLoading, authLoading, hasMoreNotes, loadingOlder,
-    isSupporter, partnerProfile, partnerSettings, partnerLogs, partnerPubKey,
+    isSupporter, sharedStatus, partnerProfile, partnerSettings, partnerLogs, partnerPubKey,
     partnerData, deviceId, hasCloudBackup, isHistorySynced, isSyncRequired,
     keyVersion, restorationState, e2eeReady, identityError
   ]);

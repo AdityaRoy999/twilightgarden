@@ -114,7 +114,11 @@ async function loadPeer(): Promise<Peer | null> {
   const userId =
     data.partner_1_id === bundle.userId ? data.partner_2_id : data.partner_1_id;
   if (!userId) return null;
-  const result = await client.rpc("get_vault_public_key", { p_user: userId });
+  const [result, privacy] = await Promise.all([
+    client.rpc("get_vault_public_key", { p_user: userId }),
+    client.from("privacy_preferences").select("share_health")
+      .eq("user_id", bundle.userId).single(),
+  ]);
   if (result.error) throw result.error;
   if (!result.data) return null;
   const key = result.data.public_key as JsonWebKey;
@@ -126,11 +130,6 @@ async function loadPeer(): Promise<Peer | null> {
       "Your partner’s private-data key changed. Disconnect and verify a fresh connection before sharing.",
     );
   if (!previous) await DeviceSecrets.set(pin, encoded);
-  const privacy = await client
-    .from("privacy_preferences")
-    .select("share_health")
-    .eq("user_id", bundle.userId)
-    .single();
   if (privacy.error) throw privacy.error;
   return {
     userId,
@@ -197,19 +196,21 @@ export async function encryptedRecords(
   if (existing) return existing;
   const job = (async () => {
     const all: PrivateRecord[] = [];
-    let offset = 0;
+    let cursor: string | undefined;
     while (true) {
-      const { data, error } = await client
+      const query = client
         .from("private_records")
         .select("*")
         .eq("owner_id", owner)
         .eq("kind", kind)
         .order("id")
-        .range(offset, offset + 499);
+        .limit(500);
+      if (cursor) query.gt("id", cursor);
+      const { data, error } = await query;
       if (error) throw error;
       all.push(...data);
       if (data.length < 500) break;
-      offset += 500;
+      cursor = data[data.length - 1].id;
     }
     if (revision !== vaultRevision || optionalVault()?.userId !== bundle.userId)
       throw new DOMException("Vault changed", "AbortError");
@@ -308,16 +309,20 @@ export async function refreshPrivateShares() {
     const records = await encryptedRecords(bundle.userId, kind);
     const changes: PrivateRecord[] = [];
     for (const record of records) {
-      const value = await decryptRecord(record);
+      // Only reproductive entries have additional per-record consent.
+      const entry = kind === "reproductive_entries" && other.shareHealth
+        ? await decryptRecord(record) : null;
       const shouldShare = kind === "profile" || (other.shareHealth &&
-        (kind !== "reproductive_entries" || (value.shareWithPartner === true && value.shareCoupleId === other.coupleId && !value.deleted)));
+        (kind !== "reproductive_entries" || (entry.shareWithPartner === true && entry.shareCoupleId === other.coupleId && !entry.deleted)));
       if (
         shouldShare &&
+        record.recipient_key &&
         record.recipient_id === other.userId &&
         record.couple_id === other.coupleId
       )
         continue;
       if (!shouldShare && !record.recipient_key) continue;
+      const value = entry ?? await decryptRecord(record);
       // Rotate the content key on a sharing change. No personal master key is shared.
       const logicalId = kind === "daily_logs" ? value.date : kind === "reproductive_entries" ? value.id : kind;
       changes.push(

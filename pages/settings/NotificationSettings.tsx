@@ -5,7 +5,6 @@ import { BellOff, BellRing, CalendarDays, Send, Check } from '../../components/u
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
-import { useData } from '../../contexts/DataContext';
 import { supabase } from '../../lib/supabase';
 import { requestNotificationPermission, checkNotificationPermission, registerPushNotifications, initNotificationListeners } from '../../lib/notifications';
 import { Capacitor } from '@capacitor/core';
@@ -14,7 +13,7 @@ import { Capacitor } from '@capacitor/core';
 const NotificationSettings: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { getCyclePhase } = useData();
+  const partner = user?.role === 'partner';
 
   const [periodNotifications, setPeriodNotifications] = useState(true);
   const [reminderNotifications, setReminderNotifications] = useState(true);
@@ -26,7 +25,7 @@ const NotificationSettings: React.FC = () => {
   useEffect(() => {
     initNotificationListeners();
     checkPermission();
-    if (user) {
+    if (user && !partner) {
       fetchSettings();
     }
   }, [user]);
@@ -90,16 +89,16 @@ const NotificationSettings: React.FC = () => {
   };
 
   return <div className="reference-page reference-notifications font-display">
-    <ReferenceHeading title="Notifications" back onBack={() => navigate(-1)} description="Choose which notifications you’d like to receive. We’ll send you gentle reminders to help you track your cycle."/>
-    {Capacitor.isNativePlatform()&&Capacitor.getPlatform()==='ios'&&<p className="mb-4 text-sm text-[var(--text-secondary)]">Health reminders are scheduled privately on this device for the next seven days and refreshed when you use the app. This iOS test build supports in-app alerts; closed-app remote push requires APNs and is not enabled in this build.</p>}
+    <ReferenceHeading title="Notifications" back onBack={() => navigate(-1)} description={partner ? "Manage messages and game invitations on this device." : "Choose which notifications you’d like to receive. We’ll send you gentle reminders to help you track your cycle."}/>
+    {Capacitor.isNativePlatform()&&Capacitor.getPlatform()==='ios'&&<p className="mb-4 text-sm text-[var(--text-secondary)]">{!partner && "Health reminders are scheduled privately on this device for the next seven days and refreshed when you use the app. "}This iOS test build supports in-app alerts; closed-app remote push requires APNs and is not enabled in this build.</p>}
     {error && <p role="alert" className="mb-4 rounded-2xl bg-red-50 p-4 text-sm text-red-700">{error}</p>}
     <main className="reference-stack">
-      {!permissionGranted ? <section className="reference-card reference-notification-permission"><ReferenceArt kind="leaves" className="reference-card-art"/><div><span className="reference-icon"><BellOff size={27}/></span><div><h2>Notifications Disabled</h2><p className="reference-description">Enable notifications to receive period predictions and daily reminders.</p></div></div><button className="reference-button" onClick={handleRequestPermission} disabled={isSaving}>{isSaving ? 'Enabling…' : 'Enable Notifications'}</button></section> : <section className="reference-card flex items-center gap-3"><span className="reference-icon"><Check size={25}/></span><div><h2 className="font-bold">Notifications enabled</h2><p className="reference-description">A little nudge, when you need it.</p></div></section>}
-      <section className="reference-card reference-preferences">
+      {!permissionGranted ? <section className="reference-card reference-notification-permission"><ReferenceArt kind="leaves" className="reference-card-art"/><div><span className="reference-icon"><BellOff size={27}/></span><div><h2>Notifications Disabled</h2><p className="reference-description">{partner ? "Enable notifications for shared updates." : "Enable notifications to receive period predictions and daily reminders."}</p></div></div><button className="reference-button" onClick={handleRequestPermission} disabled={isSaving}>{isSaving ? 'Enabling…' : 'Enable Notifications'}</button></section> : <section className="reference-card flex items-center gap-3"><span className="reference-icon"><Check size={25}/></span><div><h2 className="font-bold">Notifications enabled</h2><p className="reference-description">A little nudge, when you need it.</p></div></section>}
+      {!partner && <section className="reference-card reference-preferences">
         <h2 className="pt-5 text-xl font-bold">Notification Preferences</h2>
         <div className="reference-setting-row"><div><span className="reference-icon"><CalendarDays size={25}/></span><span><strong>Period Predictions</strong><small>Get notified before your estimated period.</small></span></div><PreferenceSwitch label="Period Predictions" checked={periodNotifications} onChange={togglePeriod} disabled={loading || isSaving || !permissionGranted}/></div>
         <div className="reference-setting-row"><div><span className="reference-icon"><BellRing size={25}/></span><span><strong>Daily Reminders</strong><small>Gentle check-ins throughout your day.</small></span></div><PreferenceSwitch label="Daily Reminders" checked={reminderNotifications} onChange={toggleReminder} disabled={loading || isSaving || !permissionGranted}/></div>
-      </section>
+      </section>}
       <section className="reference-card reference-notification-test"><button className="reference-button secondary" onClick={sendTestNotification} disabled={testSent || isSaving}>{testSent ? <Check size={21}/> : <Send size={21}/>} {testSent ? 'Notification Sent!' : 'Send Test Notification'}</button><p>We’ll send a quick test to this device.</p></section>
     </main>
   </div>;

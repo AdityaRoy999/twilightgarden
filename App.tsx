@@ -1,3 +1,6 @@
+import { partnerDestination } from './lib/navigation';
+import { notificationPath } from './lib/notificationRoutes';
+import { completeNativeAuth, nativeAuthDestination } from './lib/nativeAuthCallback';
 import { GameInvitationBanner } from './components/GameInvitationBanner';
 import { AppIcon } from './components/ui/Icons';
 import {ReproductiveProvider} from './contexts/ReproductiveContext';
@@ -11,7 +14,7 @@ import { ConsentedPushRegistration } from './components/ConsentedPushRegistratio
 import { Flower2 } from './components/ui/Icons';
 import { NotificationProvider } from './contexts/NotificationContext';
 import React, { useEffect } from 'react';
-import { HashRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { HashRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { App as CapacitorApp } from '@capacitor/app';
 import { supabase } from './lib/supabase';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
@@ -133,9 +136,8 @@ const AuthAwareRedirect: React.FC = () => {
 // Role-based redirect for the home route
 const RoleBasedHome: React.FC = () => {
   const { user, loading } = useAuth();
-  const { isSupporter, loading: couplesLoading } = useCouples();
 
-  if (loading || couplesLoading) return <LoadingScreen />;
+  if (loading) return <LoadingScreen />;
   if (!user) return <Navigate to="/welcome" replace />;
 
   // Route based on role
@@ -171,8 +173,10 @@ const MenstruatorRoute: React.FC<{ children: React.ReactNode; allowIncomplete?: 
 // Base protected route for generic shared pages
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, loading: authLoading } = useAuth();
+  const location = useLocation();
   if (authLoading) return <LoadingScreen />;
   if (!user) return <Navigate to="/welcome" replace />;
+  if (user.role === 'partner') return <Navigate replace to={{ pathname: partnerDestination(location.pathname), search: location.search }} />;
   return <>{children}</>;
 };
 
@@ -182,7 +186,7 @@ const AdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
   if (loading) return <LoadingScreen />;
   if (!user) return <Navigate to="/welcome" replace />;
-  if (user.role !== 'admin') return <Navigate to="/dashboard" replace />;
+  if (user.role !== 'admin') return <Navigate to={user.role === 'partner' ? '/partner/dashboard' : '/dashboard'} replace />;
 
   return <>{children}</>;
 };
@@ -190,9 +194,9 @@ const AdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 // Partner-only route guard
 const PartnerRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, loading } = useAuth();
-  const { couple, isSupporter, isLoading: couplesLoading } = useCouples();
+  const { isSupporter, isLoading: couplesLoading } = useCouples();
 
-  if (loading || couplesLoading) return <LoadingScreen />;
+  if (loading || (user?.role === 'user' && couplesLoading)) return <LoadingScreen />;
 
   if (!user) return <Navigate to="/welcome" replace />;
 
@@ -203,12 +207,8 @@ const PartnerRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 
   // Partners can access routes even without a couple — pairing happens inside LoveLock
 
-  // Strict check: non-partners who are NOT supporters (e.g. regular users trying to access partner routes)
-  // should be sent back to their dashboard.
-  // BUT if they are role='partner', they belong here regardless of supporter status.
   if (user.role !== 'partner' && !isSupporter) {
-    // If they are the menstruator, send them to main dashboard
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to="/partner/login" replace />;
   }
 
   return <>{children}</>;
@@ -290,21 +290,20 @@ const PublicOnlyRoute: React.FC<{ children: React.ReactNode }> = ({ children }) 
 // Component to handle navigation triggered by notification clicks
 const NotificationNavigationHandler: React.FC = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   useEffect(() => {
     const handleNotificationAction = (e: any) => {
       const url = e.detail?.url;
       if (url) {
-        console.log('[NotificationHandler] Navigating to:', url);
-        // Ensure the path is correctly formatted for navigation
-        const target = url.startsWith('/') ? url : `/${url}`;
-        navigate(target);
+        e.preventDefault();
+        navigate(notificationPath(url, '/dashboard', user?.role));
       }
     };
 
     window.addEventListener('appNotificationClick', handleNotificationAction);
     return () => window.removeEventListener('appNotificationClick', handleNotificationAction);
-  }, [navigate]);
+  }, [navigate, user?.role]);
 
   return null;
 };
@@ -334,120 +333,60 @@ const AccountScope: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   return <React.Fragment key={(user?.id || 'signed-out')+':'+dataEpoch}>{children}</React.Fragment>;
 };
 
+// Complete the account choice before privacy and vault setup can create tracker data.
+function PartnerEntry({ children }: React.PropsWithChildren) {
+  const pathname = useLocation().pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  const { user, loading, error } = useAuth();
+  const entry = ['/partner/login', '/partner/signup', '/partner/auth-callback'].includes(pathname);
+  if (!error && entry && (user || loading || pathname === '/partner/auth-callback')) {
+    return <React.Suspense fallback={<LoadingScreen />}><PartnerAuthCallback /></React.Suspense>;
+  }
+  if (!user && !loading && !error && (pathname === '/join-partner' || /^\/partner(?:\/|$)/.test(pathname))
+      && !/^\/partner\/(login|signup|forgot-password|reset-password)$/.test(pathname))
+    return <Navigate replace to="/partner/login" />;
+  return <>{children}</>;
+}
+
 const App: React.FC = () => {
   useAutoUpdater();
 
   useEffect(() => {
-    // Listen for Deep Links (OAuth Redirects)
-    const handleDeepLink = async (url: string) => {
-      try {
-
-        // Custom-scheme URLs (twilight-garden://...) may not parse correctly
-        // with new URL() on some platforms. Use manual extraction as fallback.
-        let code: string | null = null;
-        let accessToken: string | null = null;
-        let refreshToken: string | null = null;
-
+    let disposed = false;
+    let unsubscribe: (() => void) | undefined;
+    const handleUrls = async (urls: string[] | null) => {
+      for (const url of urls ?? []) {
+        if (disposed || !url.startsWith('twilight-garden:')) continue;
         try {
-          const parsedUrl = new URL(url);
-          code = parsedUrl.searchParams.get('code');
-          if (!code && parsedUrl.hash) {
-            const hashParams = new URLSearchParams(parsedUrl.hash.substring(1));
-            accessToken = hashParams.get('access_token');
-            refreshToken = hashParams.get('refresh_token');
+          if (await completeNativeAuth(url, supabase.auth)) {
+            window.location.hash = nativeAuthDestination();
           }
         } catch {
-          // Fallback: manual extraction for URLs that new URL() can't parse
-          const codeMatch = url.match(/[?&]code=([^&#]+)/);
-          if (codeMatch) code = decodeURIComponent(codeMatch[1]);
-
-          const hashIdx = url.indexOf('#');
-          if (hashIdx !== -1) {
-            const hashParams = new URLSearchParams(url.substring(hashIdx + 1));
-            accessToken = hashParams.get('access_token');
-            refreshToken = hashParams.get('refresh_token');
-          }
+          alert('Could not finish sign-in. Please retry.');
         }
-
-        // 1. Handle PKCE Flow (code in query params)
-        if (code) {
-          console.log('[App] Deep link Code detected, exchanging for session...');
-          const { error } = await supabase.auth.exchangeCodeForSession(code);
-          if (error) console.error('[App] Code exchange error:', error);
-          if (url.includes('partner/auth-callback')) {
-             window.location.href = '#/partner/auth-callback';
-          }
-          return;
-        }
-
-        // 2. Handle Implicit Flow (tokens in hash)
-        if (accessToken && refreshToken) {
-          console.log('[App] Deep link Tokens detected, setting session...');
-          const { error } = await supabase.auth.setSession({
-            access_token: accessToken,
-            refresh_token: refreshToken,
-          });
-          if (error) console.error('[App] setSession error:', error);
-          if (url.includes('partner/auth-callback')) {
-             window.location.href = '#/partner/auth-callback';
-          }
-        }
-      } catch (e) {
-        console.error('[App] Error processing deep link', e);
       }
     };
-
-    // Set up the listener for URL deep links
-    const listener = CapacitorApp.addListener('appUrlOpen', (data) => {
-      if (data.url.includes('com.twilight.garden')) {
-        handleDeepLink(data.url);
-      }
-    });
-
-    const isTauri = !!(window as any).__TAURI_INTERNALS__ || !!(window as any).__TAURI__;
-    let tauriListenerUnsubscribe: (() => void) | null = null;
-    if (isTauri) {
-      import('@tauri-apps/plugin-deep-link').then(({ onOpenUrl, getCurrent }) => {
-        // Listen for deep links received while the app is running
-        // (works on all platforms; on Windows/Linux requires single-instance plugin)
-        onOpenUrl((urls) => {
-          console.log('[App] Tauri deep link opened with URLs:', urls);
-          for (const url of urls) {
-            if (url.includes('twilight-garden')) {
-              handleDeepLink(url);
-            }
-          }
-        }).then(unsub => { tauriListenerUnsubscribe = unsub });
-
-        // Also check if the app was STARTED via a deep link (initial URL)
-        getCurrent().then((urls) => {
-          if (urls && urls.length > 0) {
-            console.log('[App] App launched with deep link URLs:', urls);
-            for (const url of urls) {
-              if (url.includes('twilight-garden')) {
-                handleDeepLink(url);
-              }
-            }
-          }
-        }).catch(err => console.error('Failed to get current deep link URLs:', err));
-      }).catch(err => console.error('Failed to load tauri deep link plugin', err));
+    if ('__TAURI_INTERNALS__' in window || '__TAURI__' in window) {
+      void import('@tauri-apps/plugin-deep-link').then(async ({ onOpenUrl, getCurrent }) => {
+        const stop = await onOpenUrl(handleUrls);
+        if (disposed) return stop();
+        unsubscribe = stop;
+        await handleUrls(await getCurrent());
+      }).catch(() => console.error('Could not initialize desktop sign-in.'));
     }
 
     // Handle app restored from notification (Android cold starts)
     const restoreListener = CapacitorApp.addListener('appRestoredResult', (data: any) => {
-      console.log('[App] App restored result:', data);
       if (data.pluginId === 'PushNotifications' && data.data?.notification?.data?.url) {
         const url = data.data.notification.data.url;
-        console.log('[App] Restored from notification, dispatching click event for:', url);
         const navEvent = new CustomEvent('appNotificationClick', { detail: { url } });
         window.dispatchEvent(navEvent);
       }
     });
 
     return () => {
-      listener.then(handle => handle.remove());
+      disposed = true;
       restoreListener.then(handle => handle.remove());
-      if (tauriListenerUnsubscribe) tauriListenerUnsubscribe();
+      unsubscribe?.();
     };
   }, []);
 
@@ -457,6 +396,7 @@ const App: React.FC = () => {
         <AuthProvider>
           <AccountScope>
           <HashRouter>
+          <PartnerEntry>
           <PrivacyProvider>
           <VaultProvider>
           <PrivacyBoundary>
@@ -492,7 +432,7 @@ const App: React.FC = () => {
                     <Route path="/partner/signup" element={<PublicOnlyRoute><PartnerSignUp /></PublicOnlyRoute>} />
                     <Route path="/partner/forgot-password" element={<PublicOnlyRoute><PartnerForgotPassword /></PublicOnlyRoute>} />
 
-                    <Route path="/partner/auth-callback" element={<PartnerAuthCallback />} />
+
 
                     <Route path="/share/:code" element={<SharedCard />} />
 
@@ -518,6 +458,9 @@ const App: React.FC = () => {
                       <Route path="/partner/notes" element={<LoveLock />} />
                       <Route path="/partner/games" element={<Games />} />
                       <Route path="/partner/settings/theme" element={<ThemeSettings />} />
+                      <Route path="/partner/notifications" element={<PartnerNotifications />} />
+                      <Route path="/partner/settings/notifications" element={<NotificationSettings />} />
+                      <Route path="/partner/exercise" element={<Exercise partner/>} />
                       <Route path="/partner/profile" element={<PartnerProfile />} />
                     </Route>
 
@@ -535,7 +478,7 @@ const App: React.FC = () => {
                     <Route path="/" element={<RoleBasedHome />} />
 
                     {/* User routes with user layout */}
-                    <Route element={<Layout />}>
+                    <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>
                       <Route path="/dashboard" element={<MenstruatorRoute><Dashboard /></MenstruatorRoute>} />
                       <Route path="/calendar" element={<MenstruatorRoute><CalendarView /></MenstruatorRoute>} />
                       <Route path="/insights" element={<MenstruatorRoute><Insights /></MenstruatorRoute>} />
@@ -553,7 +496,7 @@ const App: React.FC = () => {
                       <Route path="/health" element={<MenstruatorRoute><Health /></MenstruatorRoute>} />
                       <Route path="/breathing" element={<Navigate to="/exercise" replace/>} />
                       <Route path="/exercise" element={<MenstruatorRoute><Exercise /></MenstruatorRoute>} />
-                      <Route path="/partner/exercise" element={<PartnerRoute><Exercise partner/></PartnerRoute>} />
+
                     </Route>
 
                     {/* Standalone game routes (no bottom nav) */}
@@ -634,6 +577,7 @@ const App: React.FC = () => {
           </PrivacyBoundary>
           </VaultProvider>
           </PrivacyProvider>
+          </PartnerEntry>
           </HashRouter>
           </AccountScope>
         </AuthProvider>

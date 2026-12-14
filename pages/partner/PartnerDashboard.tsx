@@ -14,7 +14,7 @@ import LogDetailsModal from '../../components/LogDetailsModal';
 import NotificationBell from '../../components/NotificationBell';
 
 const PartnerDashboard: React.FC = () => {
-    const { couple, partnerData, loading } = useCouples();
+    const { couple, partnerData, loading, sharedStatus, refreshE2EE } = useCouples();
     const { user } = useAuth();
     const todayStr = useToday();
     const [selectedLogDate, setSelectedLogDate] = React.useState<string | null>(null);
@@ -82,6 +82,16 @@ const PartnerDashboard: React.FC = () => {
             </div>
 
             <div className="w-full">
+            {!couple.share_enabled ? (
+              <p className="reference-card p-5">Your partner has paused health sharing. Chat and games are still available.</p>
+            ) : sharedStatus === 'loading' ? (
+              <p role="status" className="reference-card p-5">Loading shared updates…</p>
+            ) : sharedStatus === 'error' ? (
+              <section className="reference-card p-5">
+                <p role="alert">Could not load shared updates.</p>
+                <button className="reference-button" onClick={() => void refreshE2EE()}>Retry</button>
+              </section>
+            ) : (
             <div className="partner-dashboard-content">
              <CycleHero className="mb-6">
                <BotanicalSprig className="bloom-hero-leaves"/>
@@ -190,10 +200,11 @@ const PartnerDashboard: React.FC = () => {
 
              </div>
             </div>
+            )}
             </div>
 
             {/* Modals */}
-             {selectedLogDate && (
+             {couple.share_enabled && sharedStatus === 'ready' && selectedLogDate && (
                  <LogDetailsModal
                     isOpen={isModalOpen}
                     onClose={() => setIsModalOpen(false)}

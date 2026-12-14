@@ -43,6 +43,15 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setArrival(null);
     if (!user) return;
     let active = true;
+    // A bulk mark-as-read emits a change for every row. Refresh once per burst.
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleRefresh = () => {
+      if (!active || refreshTimer !== undefined) return;
+      refreshTimer = setTimeout(() => {
+        refreshTimer = undefined;
+        if (active) void load();
+      }, 100);
+    };
     const seen = new Set<string>();
     const channel = supabase.channel(`notifications_${user.id}`).on('postgres_changes', {
       event: '*', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}`,
@@ -55,13 +64,13 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         setArrival({userId:user.id,note});
         void presentNativeGameInvitation(note,user.role,()=>active).catch(()=>{});
       }
-      void load();
-    }).subscribe(status => { if (status === 'SUBSCRIBED') void load(); });
+      scheduleRefresh();
+    }).subscribe(status => { if (status === 'SUBSCRIBED') scheduleRefresh(); });
     void load();
-    const resume = () => { if (document.visibilityState === 'visible') void load(); };
-    window.addEventListener('online',load);
+    const resume = () => { if (document.visibilityState === 'visible') scheduleRefresh(); };
+    window.addEventListener('online',scheduleRefresh);
     document.addEventListener('visibilitychange',resume);
-    return () => { active=false; revision.current++; void supabase.removeChannel(channel); window.removeEventListener('online',load); document.removeEventListener('visibilitychange',resume); };
+    return () => { active=false; clearTimeout(refreshTimer); revision.current++; void supabase.removeChannel(channel); window.removeEventListener('online',scheduleRefresh); document.removeEventListener('visibilitychange',resume); };
   }, [user?.id, load]);
 
   const markAsRead = async (id: string) => {

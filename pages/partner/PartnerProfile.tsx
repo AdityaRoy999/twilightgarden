@@ -133,7 +133,7 @@ const PartnerProfile: React.FC = () => {
   const handleSignOut = async () => {
       try {
           await signOut();
-          navigate('/login');
+          navigate('/partner/login');
       } catch (error) {
           console.error("Error signing out:", error);
       }
@@ -333,8 +333,8 @@ const PartnerProfile: React.FC = () => {
                         </div>
 
                          <div className={`rounded-2xl overflow-hidden shadow-sm border mb-6 ${isDark ? 'bg-surface-dark border-white/5' : 'bg-white border-gray-100'}`}>
-                            <div
-                                className={`flex items-center justify-between p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer group`}
+                            <button type="button"
+                                className={`flex w-full text-left items-center justify-between p-4 hover:bg-black/5 dark:hover:bg-white/5 transition-colors cursor-pointer group`}
                                 onClick={() => navigate('/partner/notifications')}
                             >
                                 <div className="flex items-center gap-3">
@@ -347,7 +347,7 @@ const PartnerProfile: React.FC = () => {
                                     </div>
                                 </div>
                                 <span className="app-icon-glyph text-gray-400"><AppIcon name={"chevron_right"}/></span>
-                            </div>
+                            </button>
                         </div>
                     </section>
 

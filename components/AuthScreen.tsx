@@ -40,6 +40,7 @@ export default function AuthScreen({
     if (busy) return;
     setBusy(true);
     setError("");
+    sessionStorage.removeItem('twilight-partner-oauth');
     try {
       if (verifying) {
         const { error } = await supabase.auth.verifyOtp({
@@ -103,15 +104,15 @@ export default function AuthScreen({
     try {
       const tauri = !!(window as unknown as { __TAURI_INTERNALS__?: unknown })
         .__TAURI_INTERNALS__;
-      if (signup && partner)
-        sessionStorage.setItem("twilight-partner-signup", "true");
-      else sessionStorage.removeItem("twilight-partner-signup");
+      if (partner)
+        sessionStorage.setItem("twilight-partner-oauth", signup ? String(Date.now()) : "login");
+      else sessionStorage.removeItem("twilight-partner-oauth");
       const redirect = Capacitor.isNativePlatform()
         ? "com.twilight.garden://google-auth"
         : tauri
           ? "twilight-garden://localhost/auth-callback"
           : window.location.origin +
-            (signup && partner ? "/#/partner/auth-callback" : "/");
+            (partner ? "/#/partner/auth-callback" : "/");
       const { data, error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: { redirectTo: redirect, skipBrowserRedirect: tauri || Capacitor.isNativePlatform() },
@@ -126,7 +127,7 @@ export default function AuthScreen({
         await open(data.url);
       }
     } catch (error) {
-      sessionStorage.removeItem("twilight-partner-signup");
+      sessionStorage.removeItem("twilight-partner-oauth");
       setError(
         error instanceof Error ? error.message : "Could not connect to Google.",
       );

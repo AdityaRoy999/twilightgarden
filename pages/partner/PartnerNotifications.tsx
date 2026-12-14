@@ -1,3 +1,4 @@
+import { notificationPath } from '../../lib/notificationRoutes';
 import { AppIcon } from '../../components/ui/Icons';
 import React, { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -23,15 +24,15 @@ const PartnerNotifications: React.FC = () => {
         if (type.startsWith('game_invite|')) {
             // Legacy format: route embedded in type
             const route = type.split('|')[1];
-            if (route) navigate(route);
+            if (route) navigate(notificationPath(route, "/partner/games", "partner"));
         } else if (['game','game_invite'].includes(type)) {
             // New format: route in data.url
             const notif = notifications.find(n => n.id === id);
             const data = (notif as any)?.data;
-            if (data?.url) navigate(data.url);
+            if (data?.url) navigate(notificationPath(data.url, "/partner/games", "partner"));
             else navigate('/partner/games');
         } else if (type === 'chat') {
-            navigate('/notes');
+            navigate('/partner/notes');
         } else if (type === 'log') {
             navigate('/partner/dashboard');
         }
@@ -42,7 +43,8 @@ const PartnerNotifications: React.FC = () => {
             {/* Header */}
             <header className={`sticky top-0 z-10 px-6 py-4 flex items-center gap-4 bg-background-dark/95 backdrop-blur-sm`}>
                 <button
-                    onClick={() => navigate(-1)}
+                    aria-label="Back to partner profile"
+                    onClick={() => navigate("/partner/profile", {replace:true})}
                     className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${isDark ? 'bg-white/5 hover:bg-white/10 text-white' : 'bg-gray-100 hover:bg-gray-200 text-gray-900'}`}
                 >
                     <span className="app-icon-glyph"><AppIcon name={"arrow_back"}/></span>
@@ -58,6 +60,7 @@ const PartnerNotifications: React.FC = () => {
             </header>
 
             <main className="px-6 pb-24">
+                <button className="reference-button secondary mb-4" onClick={() => navigate('/partner/settings/notifications')}>Manage alerts</button>
                 <div className="flex flex-col gap-4">
                     {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
                     <AnimatePresence initial={false}>
@@ -75,14 +78,14 @@ const PartnerNotifications: React.FC = () => {
                             </motion.div>
                         ) : (
                             notifications.map((notification) => (
-                                <motion.div
+                                <motion.button type="button"
                                     key={notification.id}
                                     layout
                                     initial={{ opacity: 0, scale: 0.9 }}
                                     animate={{ opacity: 1, scale: 1 }}
                                     exit={{ opacity: 0, scale: 0.9 }}
                                     onClick={() => handleNotificationClick(notification.id, notification.type)}
-                                    className={`relative overflow-hidden rounded-2xl p-4 shadow-sm border cursor-pointer transition-all active:scale-[0.98] ${
+                                    className={`relative text-left overflow-hidden rounded-2xl p-4 shadow-sm border cursor-pointer transition-all active:scale-[0.98] ${
                                         isDark
                                             ? `bg-surface-dark border-white/5 ${!notification.is_read ? 'bg-white/5' : ''}`
                                             : `bg-white border-gray-100 ${!notification.is_read ? 'bg-pink-50/30' : ''}`
@@ -111,7 +114,7 @@ const PartnerNotifications: React.FC = () => {
                                             </p>
                                         </div>
                                     </div>
-                                </motion.div>
+                                </motion.button>
                             ))
                         )}
                     </AnimatePresence>

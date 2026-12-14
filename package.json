@@ -4,20 +4,20 @@
   "version": "0.0.3",
   "type": "module",
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "vite",
-    "dev:local": "vite --host 127.0.0.1 --port 3000 --strictPort",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "dev": "node node_modules/vite/bin/vite.js",
+    "dev:local": "node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 3000 --strictPort",
+    "typecheck": "node node_modules/typescript/bin/tsc --noEmit",
+    "test": "node node_modules/vitest/vitest.mjs run",
     "setup:turn": "node scripts/setup-turn.mjs",
-    "build": "npm run typecheck && vite build",
-    "preview": "vite preview",
+    "build": "npm run typecheck && node node_modules/vite/bin/vite.js build",
+    "preview": "node node_modules/vite/bin/vite.js preview",
     "release": "node scripts/release.js",
     "release:desktop": "node scripts/release-desktop.js",
-    "tauri": "tauri",
-    "design:preview": "vitest run --config scripts/design-preview.config.ts",
+    "tauri": "node node_modules/@tauri-apps/cli/tauri.js",
+    "design:preview": "node node_modules/vitest/vitest.mjs run --config scripts/design-preview.config.ts",
     "verify:ui": "node scripts/verify-ui-theme.mjs",
     "verify:api": "node --experimental-strip-types scripts/verify-api.mjs",
     "seed:demo": "node --experimental-strip-types scripts/seed-demo-history.mjs",
@@ -39,7 +39,7 @@
     "@capacitor/splash-screen": "^8.0.1",
     "@capawesome-team/capacitor-file-opener": "^8.0.1",
     "@mediapipe/tasks-vision": "1.2.0",
-    "@remotion/player": "4.0.539",
+    "@remotion/player": "4.0.549",
     "@supabase/supabase-js": "^2.98.0",
     "@tauri-apps/plugin-deep-link": "^2.4.7",
     "@tauri-apps/plugin-dialog": "^2.6.0",
@@ -65,14 +65,14 @@
     "react-is": "^19.2.4",
     "react-leaflet": "^5.0.0",
     "react-qr-code": "^2.0.18",
-    "react-router-dom": "^7.13.1",
+    "react-router-dom": "^7.18.7",
     "recharts": "^3.7.0",
-    "remotion": "4.0.539"
+    "remotion": "4.0.549"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.1.0",
     "@playwright/test": "1.65.0",
-    "@remotion/cli": "4.0.539",
+    "@remotion/cli": "4.0.549",
     "@tailwindcss/container-queries": "0.1.1",
     "@tailwindcss/forms": "0.5.11",
     "@tauri-apps/api": "^2.10.1",
@@ -93,10 +93,10 @@
     "web-push": "^3.6.7"
   },
   "overrides": {
-    "tar": "^7.5.8",
+    "tar": "8.1.8",
     "glob": {
-      ".": "14.0.2",
-      "minimatch": "11.0.1"
+      ".": "14.0.9",
+      "minimatch": "11.0.13"
     },
     "@grpc/grpc-js": "1.14.6",
     "postcss-selector-parser": "7.1.6",

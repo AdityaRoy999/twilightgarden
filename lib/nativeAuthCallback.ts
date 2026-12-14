@@ -13,3 +13,7 @@ export async function completeNativeAuth(url:string,auth:AuthCallbackClient){
  if(access_token&&refresh_token){const result=await auth.setSession({access_token,refresh_token});if(result.error)throw new Error('Could not finish sign-in. Please retry.');return true;}
  return false;
 }
+
+export function nativeAuthDestination() {
+  return sessionStorage.getItem('twilight-partner-oauth') ? '#/partner/auth-callback' : '#/';
+}

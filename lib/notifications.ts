@@ -89,6 +89,11 @@ export async function getPendingNotifications(): Promise<number> {
   }
 }
 
+function openNotification(url: string) {
+  const click = new CustomEvent('appNotificationClick', { detail: { url }, cancelable: true });
+  if (window.dispatchEvent(click)) window.location.hash = '#' + url;
+}
+
 // Initialize notification listeners (Local + Push)
 export function initNotificationListeners(): void {
   if (listenersInitialized || !isCapacitor()) return;
@@ -97,21 +102,17 @@ export function initNotificationListeners(): void {
 
   // Local Notifications
   trackLocalListener('localNotificationReceived', (notification) => {
-    console.log('Local Notification received:', notification);
   });
 
   trackLocalListener('localNotificationActionPerformed', (action) => {
-    console.log('Local Notification action performed:', action);
     const path=notificationPath(action.notification.extra?.url,action.notification.id===1?'/log/details':'/dashboard');
-    window.dispatchEvent(new CustomEvent('appNotificationClick',{detail:{url:path}}));
-    window.location.hash='#'+path;
+    openNotification(path);
   });
 
   if (Capacitor.getPlatform() === 'ios') return;
 
   // Push Notifications
   trackPushListener('pushNotificationReceived', (notification) => {
-    console.log('Push received:', notification);
     // Show local notification when app is in foreground
     LocalNotifications.schedule({
       notifications: [{
@@ -126,16 +127,11 @@ export function initNotificationListeners(): void {
   });
 
   trackPushListener('pushNotificationActionPerformed', (notification) => {
-    console.log('Push action performed:', notification);
     const data = notification.notification.data;
 
     // Use a custom event to notify App.tsx about the navigation target
     if (data?.url) {
-      const navEvent = new CustomEvent('appNotificationClick', { detail: { url: notificationPath(data.url) } });
-      window.dispatchEvent(navEvent);
-
-      // Fallback: still set hash but the event is primary
-      window.location.hash = '#' + notificationPath(data.url);
+      openNotification(notificationPath(data.url));
     }
   });
 }
@@ -284,7 +280,6 @@ async function registerWebPush(userId: string, revision: number) {
             console.error('[FCM-Web] Failed to get FCM token (null)');
             return;
         }
-        console.log('[FCM-Web] ✅ FCM token obtained:', token.substring(0, 20) + '...');
 
         if (revision !== registrationRevision || registeredUserId !== userId) return;
         // 5. Save to user_fcm_tokens (same table as mobile)
@@ -308,7 +303,6 @@ async function registerWebPush(userId: string, revision: number) {
         // 6. Listen for foreground messages
         foregroundUnsubscribe?.();
         foregroundUnsubscribe = onMessage(messaging, async (payload) => {
-            console.log('[FCM-Web] Foreground message:', payload);
             if (payload.notification) {
                 const title = payload.notification.title || 'Twilight Garden';
                 const body = payload.notification.body || 'New notification';
@@ -332,7 +326,7 @@ async function registerWebPush(userId: string, revision: number) {
                     body,
                     icon: '/twilight.png',
                 });
-                foregroundNotification.onclick=()=>{window.focus();window.location.hash='#'+notificationPath(payload.data?.url);};
+                foregroundNotification.onclick=()=>{window.focus();openNotification(notificationPath(payload.data?.url));};
             }
         });
 

@@ -179,6 +179,10 @@ export class ControlStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.RETAIN,
     });
     const root = path.dirname(fileURLToPath(import.meta.url));
+    // CDK invokes npx for esbuild. The Windows cmd shim splits paths containing &.
+    if (process.platform === "win32" && root.includes("&")) {
+      process.env.npm_config_script_shell ??= "powershell.exe";
+    }
     const fn = new nodejs.NodejsFunction(this, "ApiHandler", {
       entry: path.join(root, "../backend/handler.ts"),
       depsLockFilePath: path.join(root, "../package-lock.json"),

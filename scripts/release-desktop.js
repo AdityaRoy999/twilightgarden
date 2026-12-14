@@ -44,28 +44,13 @@ const ask = (query) => new Promise((resolve) => rl.question(query, resolve));
 async function runDesktopRelease() {
   console.log("🚀 Starting Automatic Desktop Release Process (Tauri)...");
 
-  // Require signing password
-  let signingPassword = await ask("Enter Tauri Signing Password for twilight.key: ");
-  signingPassword = signingPassword ? signingPassword.trim() : "";
-
-  if (!signingPassword) {
-    console.error("❌ A signing password is required to build the Tauri updater!");
-    process.exit(1);
+  // Require signing password and a key provisioned outside the checkout.
+  if (!process.env.TAURI_SIGNING_PRIVATE_KEY || !process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
+    throw new Error('Configure the Tauri signing key and password in the release environment.');
   }
-
-  const privateKeyPath = path.resolve(__dirname, '../twilight.key');
-  if (!fs.existsSync(privateKeyPath)) {
-     console.error(`❌ Private key not found at ${privateKeyPath}`);
-     process.exit(1);
-  }
-  const privateKeyContent = fs.readFileSync(privateKeyPath, 'utf8').trim();
 
   // Set environment variables directly for execSync
-  const buildEnv = {
-    ...process.env,
-    TAURI_SIGNING_PRIVATE_KEY: privateKeyContent,
-    TAURI_SIGNING_PRIVATE_KEY_PASSWORD: signingPassword
-  };
+  const buildEnv = { ...process.env };
 
   // 1. Read current version from package.json
   const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
@@ -123,7 +108,6 @@ async function runDesktopRelease() {
   // 3. Build Web App & Tauri App
   console.log("🛠️ Building Vite project and Compiling Tauri App...");
   try {
-    execSync('npm run build', { stdio: 'inherit' });
     execSync('npm run tauri build', { stdio: 'inherit', env: buildEnv });
   } catch (e) {
     console.error("❌ Failed to build Tauri project", e);
@@ -257,7 +241,8 @@ async function runDesktopRelease() {
   const { data: oldUpdates, error: fetchError } = await supabase
     .from('desktop_updates')
     .select('id, version')
-    .neq('version', newVersion);
+    .neq('version', newVersion)
+    .neq('version', currentVersion);
 
   if (fetchError) {
     console.error("⚠️ Failed to fetch old updates for cleanup:", fetchError);

@@ -66,7 +66,7 @@ const ForgotPassword: React.FC = () => {
   return (
     <div className="safe-screen recovery-screen min-h-screen bg-background-dark text-white flex flex-col p-6 font-display">
       <button
-        onClick={() => step === 1 ? navigate('/login') : setStep(1)}
+        onClick={() => step === 1 ? navigate(window.location.hash.startsWith('#/partner/') ? '/partner/login' : '/login') : setStep(1)}
         className="self-start p-2 -ml-2 text-gray-400 hover:text-white transition-colors"
       >
         <span className="app-icon-glyph"><AppIcon name={"arrow_back"}/></span>

@@ -349,35 +349,18 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       // Trigger Notification if it's a new log for today
       // Fire-and-forget: don't block the save on partner notification
-      if (existingIndex === -1) {
+      if (existingIndex === -1 && newLog.date === todayKey) {
         (async () => {
           try {
-            if(!(await getPrivatePeer())?.shareHealth)return;
-            const { data: couple } = await supabase
-              .from('couples')
-              .select('partner_1_id, partner_2_id')
-              .or(`partner_1_id.eq.${user.id},partner_2_id.eq.${user.id}`)
-              .eq('status', 'active')
-              .single();
-
-            const coupleData = couple as any;
-
-            if (coupleData) {
-              const partnerId = coupleData.partner_1_id === user.id ? coupleData.partner_2_id : coupleData.partner_1_id;
-
-              if (partnerId) {
-                const encryptedPayload = null;
-
-                await supabase.from('notifications').insert({
-                  user_id: partnerId,
-                  type: 'log',
-                  message: 'Your partner shared a private update.',
-                  encrypted_payload: encryptedPayload,
-                  created_at: new Date().toISOString(),
-                  is_read: false
-                } as any);
-              }
-            }
+            const peer = await getPrivatePeer();
+            if (!peer?.shareHealth) return;
+            const { error } = await supabase.from('notifications').insert({
+              user_id: peer.userId,
+              type: 'log',
+              message: 'Your partner shared a private update.',
+              is_read: false
+            });
+            if (error) throw error;
           } catch (notifErr) {
             console.warn('Partner notification failed:', notifErr);
           }

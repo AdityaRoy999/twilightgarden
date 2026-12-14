@@ -27,11 +27,11 @@ const isTauri = typeof window !== 'undefined' && !!(window as any).__TAURI_INTER
 if (!isTauri) {
   CapacitorApp.addListener('appUrlOpen', async ({url}) => {
     try {
-      const {completeNativeAuth}=await import('./lib/nativeAuthCallback');
+      const {completeNativeAuth, nativeAuthDestination}=await import('./lib/nativeAuthCallback');
       if(await completeNativeAuth(url,supabase.auth)) {
         const {Browser}=await import('@capacitor/browser');
         await Browser.close().catch(()=>{});
-        window.location.hash=sessionStorage.getItem('twilight-partner-signup')?'#/partner/auth-callback':'#/';
+        window.location.hash=nativeAuthDestination();
       }
     } catch {
       alert('Could not finish sign-in. Please return to the login screen and retry.');

@@ -251,19 +251,21 @@ const Games: React.FC = () => {
 
     // Fetch partner-waiting sessions (live dots)
     useEffect(() => {
-        if (!couple || !user) return;
+        setLiveGames(new Set());
+        if (!couple || couple.status !== 'active' || !user) return;
         const partnerId = couple.partner_1_id === user.id ? couple.partner_2_id : couple.partner_1_id;
         if (!partnerId) return;
 
+        let revision = 0;
+        let active = true;
         const fetchLive = async () => {
+            const request = ++revision;
             const { data } = await (supabase.from('game_sessions') as any)
                 .select('game_type').eq('engine_version',3)
                 .eq('couple_id', couple.id)
                 .eq('status', 'waiting')
-                .eq('player_x', partnerId)
-                .order('created_at', { ascending: false })
-                .limit(1);
-            if (data) setLiveGames(new Set(data.map((r: any) => r.game_type)));
+                .eq('player_x', partnerId);
+            if (active && request === revision && data) setLiveGames(new Set(data.map((r: any) => r.game_type)));
         };
         fetchLive();
 
@@ -277,8 +279,8 @@ const Games: React.FC = () => {
             }, () => { fetchLive(); })
             .subscribe();
 
-        return () => { supabase.removeChannel(ch); };
-    }, [couple?.id, user?.id]);
+        return () => { active = false; void supabase.removeChannel(ch); };
+    }, [couple?.id, couple?.status, couple?.partner_1_id, couple?.partner_2_id, user?.id]);
 
     // Determine route prefix based on current path
     const routePrefix = location.pathname.startsWith('/admin')

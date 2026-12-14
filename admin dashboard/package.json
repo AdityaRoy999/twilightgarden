@@ -7,18 +7,18 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --port 3100 --strictPort",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --host 127.0.0.1 --port 3100",
-    "test": "vitest run",
-    "infra:check": "tsc --noEmit -p infra/tsconfig.json",
-    "infra:synth": "cdk synth --quiet",
+    "dev": "node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 3100 --strictPort",
+    "build": "node node_modules/typescript/bin/tsc --noEmit && node node_modules/vite/bin/vite.js build",
+    "preview": "node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 3100",
+    "test": "node node_modules/vitest/vitest.mjs run",
+    "infra:check": "node node_modules/typescript/bin/tsc --noEmit -p infra/tsconfig.json",
+    "infra:synth": "node node_modules/aws-cdk/bin/cdk synth --quiet",
     "infra:diff": "cdk diff",
     "infra:deploy": "cdk deploy --outputs-file deployment.local.json",
     "site:publish": "node scripts/publish.mjs",
     "admin:invite": "node scripts/invite.mjs",
     "check": "npm run build && npm run infra:check && npm test",
-    "audit:security": "node scripts/audit.mjs"
+    "audit:security": "npm audit --audit-level=moderate"
   },
   "dependencies": {
     "@aws-sdk/client-cloudwatch": "^3.0.0",
@@ -39,7 +39,7 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^5.1.4",
     "aws-cdk": "^2.1000.0",
-    "aws-cdk-lib": "^2.275.0",
+    "aws-cdk-lib": "^2.279.0",
     "constructs": "^10.4.0",
     "esbuild": "^0.25.0",
     "tsx": "^4.0.0",

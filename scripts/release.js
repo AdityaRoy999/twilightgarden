@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { execSync } from 'child_process';
+import { execFileSync, execSync } from 'child_process';
 import { createClient } from '@supabase/supabase-js';
 import dotenv from 'dotenv';
 import { fileURLToPath } from 'url';
@@ -34,6 +34,13 @@ const ask = (query) => new Promise((resolve) => rl.question(query, resolve));
 
 async function runRelease() {
   console.log("🚀 Starting Automatic Release Process...");
+
+  const expectedSigner = process.env.ANDROID_RELEASE_CERT_SHA256?.replaceAll(':', '').toLowerCase();
+  const verifier = process.env.ANDROID_APKSIGNER_JAR;
+  if (!/^[a-f0-9]{64}$/.test(expectedSigner || '') || !verifier || !fs.existsSync(verifier))
+    throw new Error('Configure ANDROID_RELEASE_CERT_SHA256 and ANDROID_APKSIGNER_JAR before publishing.');
+  if (!fs.existsSync(gradlePath))
+    throw new Error('Prepare the Android project and configure Gradle release signing before publishing.');
 
   // 1. Read build.gradle
   let gradleContent = fs.readFileSync(gradlePath, 'utf8');
@@ -113,13 +120,13 @@ async function runRelease() {
         buildEnv.JAVA_HOME = asJbrPath;
       }
 
-      execSync(`powershell.exe -Command ".\\gradlew.bat assembleDebug"`, {
+      execSync(`powershell.exe -Command ".\\gradlew.bat assembleRelease"`, {
         cwd: androidDir,
         stdio: 'inherit',
         env: buildEnv
       });
     } else {
-      execSync(`./gradlew assembleDebug`, {
+      execSync(`./gradlew assembleRelease`, {
         cwd: androidDir,
         stdio: 'inherit',
         env: buildEnv
@@ -130,13 +137,18 @@ async function runRelease() {
     process.exit(1);
   }
 
-  const apkFilename = 'twilight-debug.apk';
-  const apkFilePath = path.resolve(androidDir, `app/build/outputs/apk/debug/${apkFilename}`);
+  const apkFilename = 'app-release.apk';
+  const apkFilePath = path.resolve(androidDir, `app/build/outputs/apk/release/${apkFilename}`);
 
   if (!fs.existsSync(apkFilePath)) {
     console.error("❌ APK file not found at expected path:", apkFilePath);
     process.exit(1);
   }
+
+  const certificate = execFileSync('java', ['-jar', verifier, 'verify', '--print-certs', apkFilePath], {encoding:'utf8'});
+  const signers = [...certificate.matchAll(/^Signer #\d+ certificate SHA-256 digest: ([a-f0-9]+)\s*$/gim)];
+  if (signers.length !== 1 || signers[0][1].toLowerCase() !== expectedSigner || /CN=Android Debug/i.test(certificate))
+    throw new Error('APK signature does not match the configured release certificate.');
 
   // 5. Upload to Supabase Storage
   console.log("☁️ Uploading APK to Supabase Storage...");
@@ -148,7 +160,7 @@ async function runRelease() {
     .from('app-updates')
     .upload(storagePath, fileBuffer, {
       contentType: 'application/vnd.android.package-archive',
-      upsert: true
+      upsert: false
     });
 
   if (uploadError) {
@@ -183,28 +195,29 @@ async function runRelease() {
     process.exit(1);
   }
 
-  // 8. Cleanup old versions
+  // 8. Cleanup old versions, keeping the previous build for rollback.
   console.log("🧹 Cleaning up old APK versions...");
   const { data: oldUpdates, error: fetchError } = await supabase
     .from('app_updates')
     .select('id, version_code')
-    .lt('version_code', newVersionCode);
+    .lt('version_code', newVersionCode).order('version_code', { ascending: false });
 
   if (fetchError) {
     console.error("⚠️ Failed to fetch old updates for cleanup:", fetchError);
-  } else if (oldUpdates && oldUpdates.length > 0) {
+  } else if (oldUpdates && oldUpdates.length > 1) {
     // Delete files from storage
-    const filesToDelete = oldUpdates.map(update => `updates/twilight-v${update.version_code}.apk`);
+    const filesToDelete = oldUpdates.slice(1).map(update => `updates/twilight-v${update.version_code}.apk`);
     const { error: stError } = await supabase.storage.from('app-updates').remove(filesToDelete);
 
     if (stError) {
       console.error("⚠️ Error deleting old APKs from storage:", stError);
+      return;
     } else {
       console.log(`✅ Deleted ${filesToDelete.length} old APK file(s) from storage.`);
     }
 
     // Delete rows from DB
-    const idsToDelete = oldUpdates.map(u => u.id);
+    const idsToDelete = oldUpdates.slice(1).map(u => u.id);
     const { error: dbDelError } = await supabase.from('app_updates').delete().in('id', idsToDelete);
 
     if (dbDelError) {
